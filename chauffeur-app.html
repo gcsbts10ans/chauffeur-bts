@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v100'+(EN_TEST?'-test':'');
+const APP_VERSION='v101'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -4304,7 +4304,7 @@ function openMessagesPreDemarrage(){ S.msgReturn='veh'; openMessages(); }
    rien a modifier dans l'appli quand une remorque change. */
 function alerteTypes(){
   var rem=(VEHICULES||[]).filter(function(v){ return /remorque/i.test(String(v.type||'')); })
-    .map(function(v){ return 'Remorque '+v.id; }).sort();
+    .map(function(v){ var t=remTours(v); return 'Remorque '+v.id+(t?' ('+t+')':''); }).sort();
   return rem.concat(['Problème véhicule','Autre']);
 }
 let _alUnsub=null;
@@ -4676,6 +4676,14 @@ function finItems(){
     if(it.quand!=null && it.quand!==j) return false;
     // v92 (lot B) : cabine le vendredi, sur les camions coches par le responsable
     if(it.id==='cabine' && Array.isArray(ORG.cabine) && (!S.vehicule||ORG.cabine.indexOf(S.vehicule.id)<0)) return false;
+    // v101 (30/11/2026, retour de Jhon) : cabine affectee a une tournee par
+    // camion (cabineTournee). '*' = le chauffeur du camion ce jour-la.
+    if(it.id==='cabine' && ORG.cabineTournee && typeof ORG.cabineTournee==='object' && S.vehicule){
+      var ct=ORG.cabineTournee[S.vehicule.id];
+      if(!ct) return false;
+      if(ct!=='*'){ var nz=function(x){return String(x||'').replace(/^T/i,'');};
+        if(!(S.tournees||[]).some(function(t){ return nz(t.numero)===nz(ct)||String(t.tid)===nz(ct); })) return false; }
+    }
     if(it.tournee && nums.indexOf(String(it.tournee))<0) return false;
     return true;
   });
@@ -4707,6 +4715,7 @@ function chargerOrg(){
       // v92 (lot B) : plan de nettoyage par camion
       if(x.desinfection&&typeof x.desinfection==='object')ORG.desinfection=x.desinfection;
       if(Array.isArray(x.cabine))ORG.cabine=x.cabine;
+      if(x.cabineTournee&&typeof x.cabineTournee==='object')ORG.cabineTournee=x.cabineTournee;   // v101
       try{localStorage.setItem('chf_org',JSON.stringify(ORG));}catch(e){}
     }
     return ORG;
@@ -5526,6 +5535,14 @@ function openPrisePoste(mandatory){
    ========================================================================== */
 var PPD={rem:'',c:null,r:null,det:{c:'',r:''}};
 var _ppDualEnCours=false;
+/* v101 (30/11/2026, retour de Jhon) : une remorque est montree avec sa
+   tournee (champ Tournees de sa fiche) : « FT-944-DL — Remorque T83 ».
+   L'identifiant reste la plaque (cle de tout l'historique). */
+function remTours(v){ return ((v&&v.tournees)||[]).map(function(t){ t=String(t); return /^T/i.test(t)?t:'T'+t; }).join('/'); }
+function remLib(id){
+  var v=(VEHICULES||[]).find(function(x){return x.id===id;}); var t=remTours(v);
+  return id+(t?' — Remorque '+t:'');
+}
 function remorquesFlotte(){
   return VEHICULES.filter(function(v){ return /remorque/i.test(String(v.type||'')) && (!S.vehicule||v.id!==S.vehicule.id); });
 }
@@ -5536,7 +5553,7 @@ function ppDualInit(){
   PPD={rem:mem,c:null,r:null,det:{c:'',r:''}};
   PH['ppc']=[]; PH['ppr']=[];
   document.getElementById('ppRemSel').innerHTML='<option value="">Aucune remorque</option>'
-    +rems.map(function(v){ return '<option value="'+esc(v.id)+'"'+(v.id===mem?' selected':'')+'>'+esc(v.id)+(v.type?' ('+esc(v.type)+')':'')+'</option>'; }).join('');
+    +rems.map(function(v){ return '<option value="'+esc(v.id)+'"'+(v.id===mem?' selected':'')+'>'+esc(remLib(v.id))+'</option>'; }).join('');
   ppDualRendre();
 }
 function ppRemChange(v){ PPD.rem=v||''; PPD.r=null; PPD.det.r=''; PH['ppr']=[]; ppDualRendre(); }
@@ -5558,7 +5575,7 @@ function ppBlocHtml(k,titre,sousTitre){
 }
 function ppDualRendre(){
   document.getElementById('ppBlkc').innerHTML=ppBlocHtml('c','Camion '+S.vehicule.id,'état du porteur');
-  document.getElementById('ppBlkr').innerHTML=PPD.rem?ppBlocHtml('r','Remorque '+PPD.rem,'état de la remorque'):'';
+  document.getElementById('ppBlkr').innerHTML=PPD.rem?ppBlocHtml('r',remLib(PPD.rem).replace(/^(.*?) — Remorque /,'Remorque $1 · ').replace(/^([^R])/,'Remorque $1'),'état de la remorque'):'';
   if(PPD.c==='pb')renderThumbs('ppc','ppThumbs_c');
   if(PPD.rem&&PPD.r==='pb')renderThumbs('ppr','ppThumbs_r');
 }
