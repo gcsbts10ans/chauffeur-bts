@@ -929,7 +929,7 @@ body{background:var(--bg);color:var(--ink);min-height:100vh;display:flex;justify
       <div class="fld"><label>Type de plein</label><div class="sel-wrap"><select id="carbType" onchange="carbTypeChange()"><option value="Gasoil">Gasoil</option><option value="AdBlue">AdBlue (pompe)</option><option value="AdBlue bidon">AdBlue bidon</option></select></div></div>
       <div class="fld"><label id="carbLLab">Litres</label><input id="carbL" type="number" inputmode="decimal" placeholder="0" oninput="carbCout()"></div>
       <div class="fld"><label>Km au compteur</label><input id="carbKm" type="number" inputmode="numeric" placeholder="0"></div>
-      <div class="fld"><label id="carbPrixLab">Prix au litre (€) — facultatif, lu sur le ticket</label><input id="carbPrix" type="number" inputmode="decimal" step="0.001" placeholder="ex : 1,85" oninput="carbCout()"></div>
+      <div class="fld"><label id="carbPrixLab">Prix au litre (€) — obligatoire, lu sur la pompe</label><input id="carbPrix" type="number" inputmode="decimal" step="0.001" placeholder="ex : 1,85" oninput="carbCout()"></div>
       <div id="carbCoutVal" style="display:none;margin:-4px 2px 12px;font-size:15px;font-weight:800;color:#1E5FAD"></div>
       <button class="save-btn" id="carbBtn" onclick="saveCarburant()">Enregistrer le plein</button>
     </div>
@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v101'+(EN_TEST?'-test':'');
+const APP_VERSION='v102'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -4484,8 +4484,8 @@ async function saveCarburant(){
   const L=parseFloat(document.getElementById('carbL').value);
   if(!L||L<=0){uiToast('Indique les litres','err');return;}
   const KM=parseInt(document.getElementById('carbKm').value,10)||null;
-  // v94 (C2) : prix au litre facultatif, lu sur le ticket. Le responsable
-  // peut le completer ou le corriger ensuite (correction tracee).
+  // v102 (03/12/2026, demande de Jhon) : prix au litre OBLIGATOIRE, lu sur la
+  // pompe (pas de ticket). Le responsable peut le corriger (correction tracee).
   const _px=parseFloat(String(document.getElementById('carbPrix').value||'').replace(',','.'));
   let PRIX=null, TOTAL=null;
   if(BIDON){
@@ -4494,15 +4494,16 @@ async function saveCarburant(){
     if(_px>500){uiToast('Prix payé incorrect','err');return;}
     TOTAL=Math.round(_px*100)/100; PRIX=Math.round(TOTAL/L*1000)/1000;
   } else {
+    if(!String(document.getElementById('carbPrix').value||'').trim()){uiToast('Indique le prix au litre (lu sur la pompe)','err');return;}
     PRIX=(_px>0&&_px<10)?Math.round(_px*1000)/1000:null;
-    if(document.getElementById('carbPrix').value&&PRIX===null){uiToast('Prix au litre incorrect','err');return;}
+    if(PRIX===null){uiToast('Prix au litre incorrect','err');return;}
   }
   const LIB=BIDON?'AdBlue bidon':TYPE;
   if(_carbEnCours)return;
   const _al=alertesPlein(TYPE,L,KM);
   const ok=_al.length
     ? await uiConfirm('V\u00e9rifie ta saisie',_al.join(' ')+' Corrige si c\u2019est une erreur de frappe.','Enregistrer quand m\u00eame')
-    : await uiConfirm(BIDON?'Enregistrer l\u2019achat':'Enregistrer le plein',LIB+' · '+L+' L'+(BIDON?' · '+TOTAL.toFixed(2).replace('.',',')+' \u20ac':'')+' sur '+S.vehicule.id+' ?','Enregistrer');
+    : await uiConfirm(BIDON?'Enregistrer l\u2019achat':'Enregistrer le plein',LIB+' · '+L+' L'+(BIDON?' · '+TOTAL.toFixed(2).replace('.',',')+' \u20ac':' · '+String(PRIX).replace('.',',')+' \u20ac/L')+' sur '+S.vehicule.id+' ?','Enregistrer');
   if(!ok)return;
   _carbEnCours=true;
   try{
@@ -4592,8 +4593,12 @@ function entRow(r,withBtn){
     ${clos&&dRep?`<div class="meta">Demande du ${dDem}</div>`:''}
     ${entStatutHtml(r,clos)}
     ${r.intervention?`<div class="meta">${esc(r.intervention)}</div>`:''}
-    ${r.note?`<div class="meta">${(r.note||'').replace(/</g,'&lt;')}</div>`:''}</div>`;
+    ${r.note?`<div class="meta">${(r.note||'').replace(/</g,'&lt;')}</div>`:''}
+    ${r.reponse?`<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#eaf1fa;border-left:3px solid #1E5FAD;font-size:13px;line-height:1.4"><b style="color:#1E5FAD">Réponse${r.reponseNom?' de '+esc(r.reponseNom):''}${r.reponseAt?', le '+new Date(r.reponseAt).toLocaleDateString('fr-FR'):''} :</b><br>${esc(r.reponse)}</div>`:''}</div>`;
 }
+/* v102 (03/12/2026, retour de Jhon) : la reponse du responsable a la demande
+   (champs reponse / reponseNom / reponseAt, ecrits par bts-responsable 5.17.1)
+   s'affiche sous la note du chauffeur. */
 // Cache des tickets du vehicule courant : evite de relire jusqu'a 400 docs
 // apres chaque demande d'intervention. Invalide au changement de camion.
 var _entRows=null,_entVeh=null;
@@ -4665,8 +4670,30 @@ async function saveEntretien(){
    -------------------------------------------------------------------------- */
 const FIN_ITEMS=[
   {id:'caisse_int', label:'Caisse désinfectée'},
-  {id:'cabine',     label:'Nettoyage intérieur cabine', quand:5}   // vendredi seulement : nettoyage a fond (John, 16/10/2026)
+  {id:'cabine',     label:'Nettoyage intérieur cabine'},   // jours : progJour('cabine') — vendredi par defaut (John, 16/10/2026)
+  {id:'exterieur',  label:'Lavage extérieur'}              // v102 : revient a la cloture, seulement les jours programmes
 ];
+/* v102 (03/12/2026, retour de Jhon) : chaque nettoyage se programme par jour
+   de la semaine, camion par camion, dans « Réglage nettoyage » du responsable :
+     chauffeurs_config/organisation.joursNet = { desinf|cabine|exterieur : { camion : [0..6] } }
+     (0 = dimanche … 6 = samedi) et .exterieurTournee = { camion : tournee | '*' }.
+   Sans reglage pour un camion : desinfection tous les jours, cabine le
+   vendredi, lavage exterieur jamais (fonctionnement d'avant). */
+function progJour(type,veh){
+  var j=new Date().getDay();
+  var t=ORG.joursNet&&ORG.joursNet[type];
+  if(t&&veh&&Array.isArray(t[veh])) return t[veh].indexOf(j)>=0;
+  if(type==='desinf') return true;
+  if(type==='cabine') return j===5;
+  return false;
+}
+// La tournee choisie pour un camion (ou '*' = son chauffeur du jour) est-elle la mienne ?
+function maTourneePour(ct){
+  if(!ct) return false;
+  if(ct==='*') return true;
+  var nz=function(x){return String(x||'').replace(/^T/i,'');};
+  return (S.tournees||[]).some(function(t){ return nz(t.numero)===nz(ct)||String(t.tid)===nz(ct); });
+}
 // Points affiches aujourd'hui, selon le jour et les tournees du chauffeur.
 function finItems(){
   const j=new Date().getDay();
@@ -4674,6 +4701,12 @@ function finItems(){
   return FIN_ITEMS.filter(function(it){
     if(it.id==='caisse_int') return false;   // v90 : confiee a la tournee de l'apres-midi (desinfCharger)
     if(it.quand!=null && it.quand!==j) return false;
+    if(it.id==='cabine' && !progJour('cabine',S.vehicule&&S.vehicule.id)) return false;   // v102 : jours programmes
+    // v102 : lavage exterieur — camion programme ce jour, par ma tournee (ou son chauffeur)
+    if(it.id==='exterieur'){
+      var et=ORG.exterieurTournee&&S.vehicule?ORG.exterieurTournee[S.vehicule.id]:null;
+      if(!et||!progJour('exterieur',S.vehicule.id)||!maTourneePour(et)) return false;
+    }
     // v92 (lot B) : cabine le vendredi, sur les camions coches par le responsable
     if(it.id==='cabine' && Array.isArray(ORG.cabine) && (!S.vehicule||ORG.cabine.indexOf(S.vehicule.id)<0)) return false;
     // v101 (30/11/2026, retour de Jhon) : cabine affectee a une tournee par
@@ -4716,6 +4749,8 @@ function chargerOrg(){
       if(x.desinfection&&typeof x.desinfection==='object')ORG.desinfection=x.desinfection;
       if(Array.isArray(x.cabine))ORG.cabine=x.cabine;
       if(x.cabineTournee&&typeof x.cabineTournee==='object')ORG.cabineTournee=x.cabineTournee;   // v101
+      if(x.joursNet&&typeof x.joursNet==='object')ORG.joursNet=x.joursNet;                         // v102
+      if(x.exterieurTournee&&typeof x.exterieurTournee==='object')ORG.exterieurTournee=x.exterieurTournee;   // v102
       try{localStorage.setItem('chf_org',JSON.stringify(ORG));}catch(e){}
     }
     return ORG;
@@ -4735,6 +4770,7 @@ function mesCamionsDesinf(){
   var norm=function(x){ return String(x||'').toUpperCase().replace(/^T(?=\d)/,''); };
   var mes=(S.tournees||[]).map(function(t){ return [String(t.tid),norm(t.numero)]; });
   return Object.keys(ORG.desinfection).filter(function(v){
+    if(!progJour('desinf',v)) return false;   // v102 : camion non programme aujourd'hui
     var t=String(ORG.desinfection[v]), n=norm(t);
     return mes.some(function(m){ return m[0]===t||m[1]===n||norm(m[0])===n; });
   }).sort();
@@ -5381,7 +5417,7 @@ function carbEstBidon(){ var t=document.getElementById('carbType'); return !!t &
 function carbTypeChange(){
   var b=carbEstBidon();
   document.getElementById('carbLLab').textContent=b?'Litres du bidon':'Litres';
-  document.getElementById('carbPrixLab').textContent=b?'Prix payé (€) — obligatoire':'Prix au litre (€) — facultatif, lu sur le ticket';
+  document.getElementById('carbPrixLab').textContent=b?'Prix payé (€) — obligatoire':'Prix au litre (€) — obligatoire, lu sur la pompe';
   document.getElementById('carbPrix').placeholder=b?'ex : 25,90':'ex : 1,85';
   document.getElementById('carbBtn').textContent=b?'Enregistrer l\u2019achat':'Enregistrer le plein';
   carbCout();
