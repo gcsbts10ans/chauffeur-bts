@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v102'+(EN_TEST?'-test':'');
+const APP_VERSION='v103'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -2121,6 +2121,45 @@ function masquerEchecChargement(){
   var z=document.getElementById('loadEchec'); if(z) z.style.display='none';
   var sp=document.querySelector('#s-load .spin'); if(sp) sp.style.display='';
 }
+/* v103 : demarrage d'une tournee (fiche chauffeurs_tournees_statuts du jour).
+   Avant, chaque connexion sur le camion ecrasait chauffeur / chauffeurNom /
+   demarreAt : un responsable qui se connectait pour un test (ou un chauffeur
+   en releve) prenait la place du chauffeur qui avait fait la tournee.
+   Desormais :
+   - premier chauffeur de la journee : il est enregistre avec l'heure de demarrage ;
+   - meme chauffeur qui se reconnecte : rien n'est remplace (heure d'origine gardee) ;
+   - autre chauffeur : le premier reste, le nouveau est ajoute dans
+     reprises.{id} = {chauffeurNom, vehicule, at} (« repris par »).
+   Les noms des arrets valides restent ceux de chaque chauffeur (inchange).
+   Hors reseau, la transaction est impossible : on retombe sur l'ecriture
+   d'avant (cas rare, la connexion du matin se fait au depot). */
+function ecrireDemarrageTournee(docId,maj){
+  var ref=db.collection('chauffeurs_tournees_statuts').doc(docId);
+  var moi=maj.chauffeur;
+  return db.runTransaction(function(tx){
+    return tx.get(ref).then(function(snap){
+      var x=snap.exists?(snap.data()||{}):{};
+      var o={date:maj.date,tournee:maj.tournee,numero:maj.numero,libelle:maj.libelle};
+      if(maj.relais)o.relais=maj.relais;
+      if(!x.chauffeur){
+        // Premier demarrage du jour (ou fiche creee par une validation sans chauffeur).
+        o.vehicule=maj.vehicule; o.chauffeur=moi; o.chauffeurNom=maj.chauffeurNom;
+        o.demarreAt=x.demarreAt||maj.demarreAt;
+        if(maj.tourneeInhabituelle)o.tourneeInhabituelle=true;
+      } else if(x.chauffeur===moi){
+        // Reconnexion du meme chauffeur : nom a jour, heure d'origine gardee.
+        o.chauffeurNom=maj.chauffeurNom;
+        if(!x.demarreAt)o.demarreAt=maj.demarreAt;
+      } else {
+        var r={}; r[moi]={chauffeurNom:maj.chauffeurNom,vehicule:maj.vehicule,at:maj.demarreAt};
+        o.reprises=r;
+      }
+      tx.set(ref,o,{merge:true});
+    });
+  }).catch(function(){
+    try{ ref.set(maj,{merge:true}); }catch(e){}
+  });
+}
 async function pickVehicule(id,opts){
   var _actu=!!(opts&&opts.actualiser);   // v98 : bouton « Actualiser » de l'accueil
   S.vehicule=(id&&typeof id==='object')?id:VEHICULES.find(v=>v.id===id);
@@ -2187,7 +2226,7 @@ async function pickVehicule(id,opts){
     var hab=S.vehicule.tourneesHabituelles||[];
     if(hab.length&&hab.indexOf(String(_tn))<0)maj.tourneeInhabituelle=true;
     if(S.vehicule.relais)maj.relais={plaque:S.vehicule.plaque||S.vehicule.id,chauffeur:S.chauffeur.id,chauffeurNom:chNom(),at:Date.now()};
-    try{ db.collection('chauffeurs_tournees_statuts').doc(TODAY+'_T'+_tn).set(maj,{merge:true}); }catch(e){}
+    ecrireDemarrageTournee(TODAY+'_T'+_tn,maj);
   });
   if(!S.unsubIn)attachMessages();
   renderJournee();
