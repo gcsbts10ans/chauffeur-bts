@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v104'+(EN_TEST?'-test':'');
+const APP_VERSION='v105'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -2784,7 +2784,7 @@ function openServiceFerme(num,ordre){
     document.body.appendChild(ov);
     document.getElementById('sfOvCancel').onclick=closeServiceFerme;
     document.getElementById('sfOvSave').onclick=saveServiceFerme;
-    ov.addEventListener('click',function(e){if(e.target===ov)closeServiceFerme();});
+    // v105 (regle BTS) : fenetre de saisie (motif) — pas de fermeture au clic a cote, Annuler seulement.
   }
   document.getElementById('sfOvSite').textContent=a.client||'';
   document.getElementById('sfOvInput').value='';
