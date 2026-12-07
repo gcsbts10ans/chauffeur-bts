@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v103'+(EN_TEST?'-test':'');
+const APP_VERSION='v104'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -3934,7 +3934,7 @@ function renderHub(){
   const unread=unreadCount();
   let banner='';
   if(unread)banner+=`<div class="glass msg-banner" onclick="openMessages()"><div class="mb-ic"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><div class="mb-tx"><b>${unread} message${unread>1?'s':''} non lu${unread>1?'s':''}</b><span>Touche pour lire</span></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>`;
-  if(estApresMidi()) banner+=`<div class="glass msg-banner" onclick="openJ1()"><div class="mb-ic"><svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13" rx="1"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></div><div class="mb-tx"><b>Chargement pour demain</b><span>Préparer les camions des tournées du matin</span></div></div>`;
+  if(estApresMidi()||mesTourneesChargeSoi().length) banner+=`<div class="glass msg-banner" onclick="openJ1()"><div class="mb-ic"><svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13" rx="1"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></div><div class="mb-tx"><b>Chargement pour demain</b><span>${estApresMidi()?'Préparer les camions des tournées du matin':'Préparer ton camion pour demain'}</span></div></div>`;
   document.getElementById('hubBanner').innerHTML=banner;
   document.getElementById('hubGrid').innerHTML=HUB.map(h=>{
     if(h.type==='direct'){
@@ -4790,10 +4790,27 @@ function chargerOrg(){
       if(x.cabineTournee&&typeof x.cabineTournee==='object')ORG.cabineTournee=x.cabineTournee;   // v101
       if(x.joursNet&&typeof x.joursNet==='object')ORG.joursNet=x.joursNet;                         // v102
       if(x.exterieurTournee&&typeof x.exterieurTournee==='object')ORG.exterieurTournee=x.exterieurTournee;   // v102
+      if(Array.isArray(x.chargeVeilleSoi))ORG.chargeVeilleSoi=x.chargeVeilleSoi.map(String);                  // v104
       try{localStorage.setItem('chf_org',JSON.stringify(ORG));}catch(e){}
     }
     return ORG;
   }).catch(function(){ return ORG; });
+}
+/* v104 (07/12/2026, demande de Jhon) : tournees qui chargent ELLES-MEMES leurs
+   camions la veille (la T81), reglees dans l'appli responsable
+   (organisation.chargeVeilleSoi). Leurs camions = ceux dont la fiche porte
+   la tournee (champ Tournees). Ils sortent de la liste de la tournee de
+   l'apres-midi ; la tournee concernee a son propre « Chargement pour demain ». */
+function tourneesChargeSoi(){
+  var apm=String(ORG.tourneeApresMidi||'79');
+  return (Array.isArray(ORG.chargeVeilleSoi)?ORG.chargeVeilleSoi:[]).map(String).filter(function(n){return n&&n!==apm;});
+}
+function mesTourneesChargeSoi(){
+  var l=tourneesChargeSoi(); if(!l.length)return [];
+  return (S.tournees||[]).map(function(t){return String(t.tid);}).filter(function(id){return l.indexOf(id)>=0;});
+}
+function vehiculeDeTournees(v,liste){
+  return (v.tournees||[]).map(String).some(function(t){return liste.indexOf(t)>=0;});
 }
 function estApresMidi(){
   var n=String(ORG.tourneeApresMidi||'79').replace(/^T/i,'');
@@ -4908,9 +4925,16 @@ async function openJ1(){
     var q=await avecDelai(db.collection('chauffeurs_chargement_prevu').where('date','==',dm).limit(60).get(),10000);
     q.docs.forEach(function(d){ var x=d.data()||{}; if(x.vehicule)deja[x.vehicule]=x; });
   }catch(e){ console.warn('j1',e); }
-  J1=VEHICULES.map(function(v){
+  // v104 : tournee de l'apres-midi = tous les camions sauf ceux des tournees qui
+  // chargent elles-memes ; tournee qui charge elle-meme = ses camions seulement.
+  var _soi=tourneesChargeSoi(), _mes=mesTourneesChargeSoi();
+  var _liste=estApresMidi()
+    ? VEHICULES.filter(function(v){return !vehiculeDeTournees(v,_soi);})
+    : VEHICULES.filter(function(v){return vehiculeDeTournees(v,_mes);});
+  J1=_liste.map(function(v){
     var x=deja[v.id];
-    return {vehicule:v.id, tournee:String(x?x.tournee:((v.tournees||[])[0]||'')), propres:x?(x.propres||0):0, cabris:x?(x.cabris||0):0, existait:!!x};
+    var _def=(v.tournees||[]).map(String).filter(function(t){return _mes.indexOf(t)>=0;})[0]||(v.tournees||[])[0]||'';
+    return {vehicule:v.id, tournee:String(x?x.tournee:_def), propres:x?(x.propres||0):0, cabris:x?(x.cabris||0):0, existait:!!x};
   });
   renderJ1();
 }
