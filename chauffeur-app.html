@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v106'+(EN_TEST?'-test':'');
+const APP_VERSION='v107'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -1767,6 +1767,9 @@ async function pickChauffeur(id){
   pushAppVersion();
   setTimeout(pfVider,4000);   // v89 : photos restees en attente
   renderVehicules();
+  // v107 : journee deja commencee (camion choisi aujourd'hui, pas cloturee) -> reprise directe.
+  var _rep=journeeEnCours(id);
+  if(_rep){ verifierDateServeur(); await pickVehicule(_rep); checkUnclosedDays(); return; }
   if(!welcomeDoneToday()){ markWelcomeDone(); showBoot(()=>{go('veh');checkUnclosedDays();}); }
   else { go('veh'); checkUnclosedDays(); verifierDateServeur(); }   // v89 : a chaque connexion, pas une fois par jour
 }
@@ -2228,6 +2231,7 @@ async function pickVehicule(id,opts){
     }catch(e){ console.warn('lecture tournees',e); _echec=true; }
     if(_echec){ afficherEchecChargement(); return; }
   }
+  memoriserJournee();   // v107
   S.tournees=nums.map(function(x){return TOURNEES_REF[String(x)];}).filter(Boolean)
     .map(function(t){ var c={}; for(var k in t){ if(Object.prototype.hasOwnProperty.call(t,k))c[k]=t[k]; } return c; });
 
@@ -2321,7 +2325,11 @@ async function actualiserPda(){
    chargement, quand le chauffeur part reellement en tournee, et s'arrete a
    la cloture. Si l'application est rouverte apres un chargement deja valide
    et avant la cloture, le suivi reprend. */
-function enterHub(){ chargerOrg().then(function(){ if(isOn('hub'))renderHub(); }); go('hub'); if(chargeDoneToday() && !finDoneToday()){ startGeo(); demarrerVeilleGeo(); } }
+function enterHub(){ chargerOrg().then(function(){ if(isOn('hub'))renderHub(); }); go('hub'); if(chargeDoneToday() && !finDoneToday()){ startGeo(); demarrerVeilleGeo(); }
+  // v107 : arrets tous faits et journee pas cloturee -> rappel a chaque ouverture
+  // (apres l'arrivee des statuts du jour, qui sont lus en temps reel).
+  setTimeout(function(){ try{ if(S.vehicule&&!finDoneToday()&&tourneesTerminees()&&isOn('hub'))rappelCloture('arrets'); }catch(e){} },4000);
+}
 /* ------------------------------------------------------------------
    Les verrous du jour (EDL fait, cloture faite) etaient uniquement en
    localStorage : cache vide, nouveau telephone ou navigation privee et
@@ -2380,7 +2388,25 @@ function chargeDoneToday(){ try{return localStorage.getItem(chargeKey())==='1';}
 function markChargeDone(){ try{localStorage.setItem(chargeKey(),'1');}catch(e){} }
 function finKey(){ return 'fin_ok_'+TODAY+'_'+(S.vehicule?S.vehicule.id:''); }
 function finDoneToday(){ try{return localStorage.getItem(finKey())==='1';}catch(e){return false;} }
-function markFinDone(){ try{localStorage.setItem(finKey(),'1');}catch(e){} }
+function markFinDone(){ try{localStorage.setItem(finKey(),'1');}catch(e){} oublierJournee(); }
+/* v107 (08/12/2026, retour de Jhon) : JOURNEE EN COURS MEMORISEE.
+   Android ferme le navigateur quand le telephone reste verrouille ; a la
+   reouverture, le chauffeur etait reconnu mais renvoye au choix du camion,
+   et beaucoup s'arretaient la sans jamais cloturer. Le camion et les
+   tournees choisis sont gardes pour la journee : reouverture = retour direct
+   a l'accueil, sans ressaisir l'immatriculation. Oublie a la cloture, a la
+   deconnexion (bouton de sortie), au changement de camion et le lendemain. */
+function memoriserJournee(){
+  if(!S.chauffeur||!S.vehicule)return;
+  try{ localStorage.setItem('chf_jour',JSON.stringify({date:TODAY,chauffeur:S.chauffeur.id,vehicule:S.vehicule})); }catch(e){}
+}
+function oublierJournee(){ try{localStorage.removeItem('chf_jour');}catch(e){} }
+function journeeEnCours(chId){
+  var j=null; try{ j=JSON.parse(localStorage.getItem('chf_jour')||'null'); }catch(e){}
+  if(!j||j.date!==TODAY||j.chauffeur!==chId||!j.vehicule||!j.vehicule.id){ if(j&&j.date!==TODAY)oublierJournee(); return null; }
+  try{ if(localStorage.getItem('fin_ok_'+TODAY+'_'+j.vehicule.id)==='1'){ oublierJournee(); return null; } }catch(e){}
+  return j.vehicule;
+}
 
 /* ---------- JOURNEE ---------- */
 function bySeq(a,b){return (a.seq!=null?a.seq:a.ordre)-(b.seq!=null?b.seq:b.ordre);}
@@ -3973,6 +3999,8 @@ function renderHub(){
   const unread=unreadCount();
   let banner='';
   if(unread)banner+=`<div class="glass msg-banner" onclick="openMessages()"><div class="mb-ic"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><div class="mb-tx"><b>${unread} message${unread>1?'s':''} non lu${unread>1?'s':''}</b><span>Touche pour lire</span></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>`;
+  // v107 : bandeau permanent tant que la journee terminee n'est pas cloturee
+  if(!finDoneToday()&&total>0&&done>=total) banner=`<div class="glass msg-banner" style="border:2px solid #DC2626;" onclick="openFin()"><div class="mb-ic"><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg></div><div class="mb-tx"><b>Clôture ta journée</b><span>Tous tes arrêts sont faits — touche ici pour clôturer</span></div></div>`+banner;
   if(estApresMidi()||mesTourneesChargeSoi().length) banner+=`<div class="glass msg-banner" onclick="openJ1()"><div class="mb-ic"><svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13" rx="1"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></div><div class="mb-tx"><b>Chargement pour demain</b><span>${estApresMidi()?'Préparer les camions des tournées du matin':'Préparer ton camion pour demain'}</span></div></div>`;
   document.getElementById('hubBanner').innerHTML=banner;
   document.getElementById('hubGrid').innerHTML=HUB.map(h=>{
@@ -4178,6 +4206,7 @@ async function finirJournee(){
   goLogin();
 }
 function goLogin(){
+  oublierJournee();   // v107 : sortie volontaire = nouvelle connexion complete
   detachMessages();detachAlertes();
   if(S.unsub){try{S.unsub();}catch(e){}S.unsub=null;}
   // v89 : bouton de sortie = GPS ET veille coupes (avant, seul « Terminer » le faisait).
@@ -5184,6 +5213,7 @@ async function askChangeVehicule(){
   backToVehicule();
 }
 function backToVehicule(){
+  oublierJournee();   // v107 : le nouveau camion sera memorise a son choix
   _entRows=null;_entVeh=null; // cache entretien lie au camion : on le vide
   // v89 : la veille relancait le GPS 2 min plus tard si on ne la coupait pas.
   try{stopGeo();arreterVeilleGeo();}catch(e){}
