@@ -1197,7 +1197,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v105'+(EN_TEST?'-test':'');
+const APP_VERSION='v106'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -1621,10 +1621,49 @@ function loadBase(){
   if(c){ // 0 read — servi du cache local
     CHAUFFEURS=c.profils; VEHICULES=c.vehicules;
     if(c.tournees) writeCache();   // ancien cache v87 : on retire les tournees
-    renderChauffeurs(); enterLogin(); return;
+    renderChauffeurs(); enterLogin();
+    rafraichirReferentielFond();   // v106 : puis mise a jour silencieuse depuis la Flotte
+    return;
   }
   loadBaseNetwork();
 }
+/* v106 (08/12/2026, retour de Jhon : remorque desactivee encore proposee sur
+   les PDA) : le cache de 6 h servait la flotte sans la relire. Desormais, a
+   chaque ouverture de l'appli (et au retour au premier plan apres 30 min),
+   chauffeurs et vehicules sont relus en arriere-plan si le reseau est la :
+   une fiche creee, modifiee ou passee « Actif : Non » arrive tout de suite.
+   Hors reseau : la liste en memoire reste utilisee, comme avant. Cout : une
+   lecture bornee des deux petits referentiels par ouverture. */
+var _refFondEnCours=false, _refFondDernier=0;
+function rafraichirReferentielFond(){
+  if(_refFondEnCours||navigator.onLine===false)return;
+  _refFondEnCours=true;
+  var lancer=function(){
+    Promise.all([
+      db.collection('chauffeurs_profils').limit(300).get(),
+      db.collection('chauffeurs_vehicules').limit(100).get()
+    ]).then(function(r){
+      var ch=r[0].docs.map(function(d){return d.data();}).filter(function(x){return x.actif!==false;})
+        .sort(function(a,b){return (a.nom||'').localeCompare(b.nom||'');});
+      var ve=r[1].docs.map(function(d){return d.data();}).filter(function(x){return x.actif!==false;})
+        .sort(function(a,b){return (a.id||'').localeCompare(b.id||'');});
+      if(!ch.length)return;
+      CHAUFFEURS=ch; VEHICULES=ve; writeCache(); _refFondDernier=Date.now();
+      // Liste des noms redessinee seulement si personne n'est en train de se connecter.
+      try{
+        var sel=document.getElementById('chaufSel'), pwd=document.getElementById('chaufPwd');
+        if(isOn('login')&&(!sel||!sel.value)&&(!pwd||!pwd.value))renderChauffeurs();
+      }catch(e){}
+    }).catch(function(e){ console.warn('referentiel (fond)',e); })
+      .then(function(){ _refFondEnCours=false; });
+  };
+  var u=firebase.auth().currentUser;
+  if(u){ lancer(); return; }
+  var stop=firebase.auth().onAuthStateChanged(function(x){ if(!x)return; try{stop();}catch(e){} lancer(); });
+}
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden&&_refFondDernier&&Date.now()-_refFondDernier>30*60*1000)rafraichirReferentielFond();
+});
 
 async function loadBaseNetwork(){
   try{
