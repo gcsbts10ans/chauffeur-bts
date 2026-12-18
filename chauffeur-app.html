@@ -1198,7 +1198,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v108'+(EN_TEST?'-test':'');
+const APP_VERSION='v110'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -2516,8 +2516,11 @@ async function validateDepose(num,ordre,mode,client,rolls){
   const docId=TODAY+'_T'+num;
   rolls=rolls||{};
   try{
+    /* v110 (audit) : plus de `chauffeur` au niveau de la tournee. En releve, il
+       remplacait le premier chauffeur (ecrireDemarrageTournee, v103), qui
+       disparaissait de la vue responsable. Le chauffeur reste porte par l'arret. */
     var _r=await fbWrite(db.collection('chauffeurs_tournees_statuts').doc(docId).set({
-      date:TODAY,tournee:num,vehicule:S.vehicule.id,chauffeur:S.chauffeur.id,
+      date:TODAY,tournee:num,vehicule:S.vehicule.id,
       arrets:{[ordre]:{ok:true,mode,at:Date.now(),arriveeAt:(_arriveeAt[num+'_'+ordre]||null),
         arriveeGpsAt:(_arriveeGps[num+'_'+ordre]||null),client:client||'',
         rollsDeposes:rolls.deposes||0,rollsRecuperes:rolls.recuperes||0,format:(rolls.format||'roll'),
@@ -2865,7 +2868,7 @@ async function saveServiceFerme(){
   closeServiceFerme();
   try{
     var _r=await fbWrite(db.collection('chauffeurs_tournees_statuts').doc(TODAY+'_T'+num).set({
-      date:TODAY,tournee:num,vehicule:S.vehicule.id,chauffeur:S.chauffeur.id,
+      date:TODAY,tournee:num,vehicule:S.vehicule.id,   // v110 : chauffeur porte par l'arret seulement
       arrets:{[ordre]:{ok:true,ferme:true,mode:'ferme',at:Date.now(),client:client,motif:motif||null,
         chauffeur:S.chauffeur.id,chauffeurNom:chNom(),vehicule:S.vehicule.id}}
     },{merge:true}));
@@ -3758,7 +3761,7 @@ function renderCharge(){
   document.getElementById('chargeBody').innerHTML=`
     <div class="glass chg-card">
       ${_chargeMandatory?'<div class="chg-q">Combien avez-vous de rolls embarqués ?</div>':''}
-      ${(_chargeMandatory&&CHARGE_PREVU)?'<div style="background:#e7f6ec;color:#15803d;border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;margin-bottom:10px">Préparé '+(CHARGE_PREVU.at?('le '+new Date(CHARGE_PREVU.at).toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})+' à '+new Date(CHARGE_PREVU.at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' '):'')+'par '+esc(CHARGE_PREVU.parNom||'la tournée de l\u2019après-midi')+(CHARGE_PREVU.vehicule&&CHARGE_PREVU.vehicule!==S.vehicule.id?' (camion '+esc(CHARGE_PREVU.vehicule)+')':'')+'. Vérifie et corrige si besoin.</div>':''}
+      ${(_chargeMandatory&&CHARGE_PREVU)?'<div style="background:#e7f6ec;color:#15803d;border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;margin-bottom:10px">Préparé '+(CHARGE_PREVU.at?('le '+new Date(CHARGE_PREVU.at).toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})+' à '+new Date(CHARGE_PREVU.at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' '):'')+'par '+esc(CHARGE_PREVU.parNom||'la tournée de l\u2019après-midi')+(CHARGE_PREVU.vehicule&&CHARGE_PREVU.vehicule!==S.vehicule.id?' (camion '+esc(CHARGE_PREVU.vehicule)+')':'')+(CHARGE_PREVU.remorquePrevue?'. Camion + remorque '+esc(CHARGE_PREVU.remorquePrevue.id)+' (dont '+((CHARGE_PREVU.remorquePrevue.propres||0)+(CHARGE_PREVU.remorquePrevue.cabris||0))+' dans la remorque)':'')+'. Vérifie et corrige si besoin.</div>':''}
       <div class="chg-veh"><b>${S.vehicule.id}</b><span>${S.vehicule.type||''}${S.vehicule.prestataire?' · '+S.vehicule.prestataire:''}</span></div>
       ${nt>1?`<div class="chg-tour">Tour ${nt}</div>`:''}
       <div class="chg-lbl">Rolls${nt>1?' — tour '+nt:''}</div>
@@ -4206,7 +4209,35 @@ async function finirJournee(){
   try{ arreterVeilleGeo(); }catch(e){}
   goLogin();
 }
-function goLogin(){
+/* v110 (18/12/2026, audit) : AVANT LA DECONNEXION, SAISIES PAS ENCORE PARTIES.
+   Firestore garde les saisies en attente de reseau au nom du chauffeur : apres
+   sa deconnexion, elles ne partent qu'a sa prochaine connexion sur CE
+   telephone. On attend quelques secondes l'envoi ; s'il reste quelque chose
+   (saisies ou photos), on previent et le chauffeur choisit. */
+var _sortieEnCours=false;
+async function goLogin(){
+  if(_sortieEnCours)return;
+  var u=null; try{ u=firebase.auth().currentUser; }catch(e){}
+  if(S.chauffeur&&u&&!u.isAnonymous){
+    _sortieEnCours=true;
+    var attente=false, nbPh=0;
+    busy('V\u00e9rification des envois\u2026');
+    try{ await avecDelai(db.waitForPendingWrites(),5000); }catch(e){ attente=true; }
+    try{ nbPh=await pfMiennes(); }catch(e){}
+    busyDone();
+    _sortieEnCours=false;
+    if(attente||nbPh){
+      var quoi=attente&&nbPh?'Des saisies et '+nbPh+' photo'+(nbPh>1?'s':''):(attente?'Des saisies':nbPh+' photo'+(nbPh>1?'s':''));
+      var ok=await uiConfirm('Envois pas encore partis',
+        quoi+' attend'+(attente||nbPh>1?'ent':'')+' encore le r\u00e9seau. Si tu te d\u00e9connectes maintenant, '
+        +'ce sera envoy\u00e9 seulement \u00e0 ta prochaine connexion sur ce t\u00e9l\u00e9phone. Si tu peux, attends le r\u00e9seau avant de te d\u00e9connecter.',
+        'Me d\u00e9connecter quand m\u00eame');
+      if(!ok)return;
+    }
+  }
+  sortieLogin();
+}
+function sortieLogin(){
   oublierJournee();   // v107 : sortie volontaire = nouvelle connexion complete
   detachMessages();detachAlertes();
   if(S.unsub){try{S.unsub();}catch(e){}S.unsub=null;}
@@ -5072,14 +5103,43 @@ async function saveJ1(){
 /* Chauffeur du matin : chargement du 1er tour prepare la veille. Par camion
    d'abord ; sinon par tournee (il a pris un autre camion que prevu). */
 var CHARGE_PREVU=null;
+/* v109 (18/12/2026, retour de Jhon) : REMORQUE PREPAREE LA VEILLE.
+   « Chargement pour demain » ecrit une fiche par vehicule, remorque comprise
+   ({date}_{remorque}). Le matin, seule la fiche du camion etait relue : ce qui
+   avait ete charge dans la remorque n'apparaissait pas. On lit aussi la fiche
+   de la remorque attelee a la prise de poste (juste avant cet ecran) et on
+   additionne : le chargement du jour couvre deja l'attelage entier (place et
+   poids additionnes, remorque notee sur la fiche).
+   Le repli par tournee (camion sans fiche) ignore desormais les fiches de
+   remorque : il pouvait prendre celle de la remorque pour celle du camion. */
+function estRemorqueId(id){
+  var v=(VEHICULES||[]).find(function(x){return x.id===id;});
+  return !!(v&&/remorque/i.test(String(v.type||'')));
+}
 async function chargePrevuDuJour(){
   try{
-    var d=await avecDelai(db.collection('chauffeurs_chargement_prevu').doc(TODAY+'_'+S.vehicule.id).get(),8000);
-    if(d&&d.exists) return d.data();
-    var nums=(S.tournees||[]).map(function(t){return String(t.tid);});
-    if(!nums.length) return null;
-    var q=await avecDelai(db.collection('chauffeurs_chargement_prevu').where('date','==',TODAY).limit(60).get(),8000);
-    var x=null; q.docs.forEach(function(doc){ var y=doc.data()||{}; if(!x && nums.indexOf(String(y.tournee))>=0) x=y; });
+    var col=db.collection('chauffeurs_chargement_prevu');
+    var rem=remorqueAttelee(), remId=rem?rem.id:'';
+    var lect=[avecDelai(col.doc(TODAY+'_'+S.vehicule.id).get(),8000)];
+    if(remId) lect.push(avecDelai(col.doc(TODAY+'_'+remId).get(),8000).catch(function(){return null;}));
+    var r=await Promise.all(lect);
+    var cam=(r[0]&&r[0].exists)?r[0].data():null;
+    var rq=(r[1]&&r[1].exists)?r[1].data():null;
+    if(!cam){
+      var nums=(S.tournees||[]).map(function(t){return String(t.tid);});
+      if(nums.length){
+        var q=await avecDelai(col.where('date','==',TODAY).limit(60).get(),8000);
+        q.docs.forEach(function(doc){ var y=doc.data()||{};
+          if(cam||!y.vehicule||y.vehicule===remId||estRemorqueId(y.vehicule))return;
+          if(nums.indexOf(String(y.tournee))>=0) cam=y; });
+      }
+    }
+    if(!rq) return cam;
+    var x=Object.assign({},cam||rq);
+    x.propres=((cam&&cam.propres)||0)+(rq.propres||0);
+    x.cabris =((cam&&cam.cabris)||0)+(rq.cabris||0);
+    if(!cam) x.vehicule=S.vehicule.id;   // seule la remorque etait preparee
+    x.remorquePrevue={id:remId,propres:rq.propres||0,cabris:rq.cabris||0};
     return x;
   }catch(e){ return null; }
 }
@@ -5140,6 +5200,7 @@ function tourneesFaitesParMoi(){
   });
   return res;
 }
+var _finRef=null;
 var _finEnCours=false;   // bloque le double appui : il creait une seconde cloture
 async function saveFin(){
   if(_finEnCours)return;
@@ -5165,6 +5226,7 @@ async function saveFin(){
     const _t1=_faites.length?_faites[0]:((S.tournees&&S.tournees[0])?String(S.tournees[0].tid):'');
     const ph=PH['fin']||[];
     const ref=db.collection('chauffeurs_checklist_fin').doc();
+    _finRef={id:ref.id,note:note};   // v110 : la remarque du debrief s'y ajoute
     const _r=await fbWrite(ref.set({chauffeur:S.chauffeur.id,chauffeurNom:chNom(),vehicule:S.vehicule.id,tournee:_t1,tournees:_faites,date:TODAY,items,note,nbPhotos:ph.length,at:Date.now()}));
     desinfEnregistrer(_t1);   // v90 : tournee de l'apres-midi, une fiche par camion
     cloturerCamionsQuittes(_t1,_faites);   // v91 (A3)
@@ -5211,14 +5273,15 @@ function openDebrief(){
 function anoBack(){ go('hub'); }
 async function finishDay(){
   const note=(document.getElementById('debNote').value||'').trim();
-  if(note){
+  /* v110 (audit) : la remarque partait dans la messagerie, que le responsable
+     ne lit plus (retiree le 24/11). Elle s'ajoute desormais a la note de la
+     cloture : une cloture avec note remonte dans les Signalements. */
+  if(note&&_finRef&&_finRef.id){
     try{
-      var _r=await fbWrite(db.collection('chauffeurs_messages').add({
-        from:S.chauffeur.id, fromName:(S.chauffeur.prenom||'')+' '+(S.chauffeur.nom||''),
-        to:'responsable', text:note, vehicule:S.vehicule.id, at:Date.now()
-      }));
+      var _n=(_finRef.note?_finRef.note+' · ':'')+'Remarque de fin de journée : '+note;
+      var _r=await fbWrite(db.collection('chauffeurs_checklist_fin').doc(_finRef.id).set({note:_n,remarqueFin:note},{merge:true}));
       uiToast(fbMsg(_r,'Remarque envoyée au responsable'),'ok');
-    }catch(e){}
+    }catch(e){ uiToast('Remarque non envoyée','err'); }
   }
   go('end');
 }
@@ -5355,15 +5418,29 @@ function pfEcrire(coll,docId,champ,urls){
 }
 /* Envoie les photos tout de suite si possible ; sinon les met en file.
    Rend { urls, enFile } : urls non vide = envoyees ; enFile = gardees. */
+/* v110 (18/12/2026, audit) : TELEPHONE PARTAGE ENTRE CHAUFFEURS.
+   Chaque entree de la file porte son auteur. Les anomalies, rapports et
+   sinistres ne peuvent etre completes que par leur auteur (regles Firestore) :
+   videe par un autre chauffeur, la file renvoyait la photo au Drive toutes les
+   3 min sans jamais pouvoir l'accrocher a la fiche, et bloquait les suivantes.
+   Desormais : les entrees d'un autre chauffeur attendent sa connexion ; une
+   photo deja arrivee au Drive garde son adresse (urls) et n'est plus renvoyee ;
+   une entree en echec n'empeche plus de traiter les suivantes. */
 async function photosOuFile(coll,docId,category,photos,champ,tenter){
   if(!photos||!photos.length) return {urls:[],enFile:false};
+  var urls=null;
   if(tenter){
-    var urls=await uploadPhotos(category,docId,photos);
-    if(urls&&urls.length){ await pfEcrire(coll,docId,champ,urls); return {urls:urls,enFile:false}; }
+    urls=await uploadPhotos(category,docId,photos);
+    if(urls&&urls.length){
+      try{ await pfEcrire(coll,docId,champ,urls); return {urls:urls,enFile:false}; }
+      catch(e){ console.warn('adresse photos',e); }   // photos au Drive : on garde l'adresse en file
+    }
   }
   try{
-    await pfAjouter({id:coll+'/'+docId+'/'+champ, coll:coll, docId:docId, category:category,
-                     champ:champ, photos:photos, at:Date.now(), essais:0});
+    var ent={id:coll+'/'+docId+'/'+champ, coll:coll, docId:docId, category:category,
+             champ:champ, photos:photos, at:Date.now(), essais:0, auteur:monAuteur()};
+    if(urls&&urls.length) ent.urls=urls;
+    await pfAjouter(ent);
     return {urls:[],enFile:true};
   }catch(e){ console.warn('file photos',e); return {urls:[],enFile:false}; }
 }
@@ -5374,17 +5451,28 @@ async function pfVider(){
   if(!u||u.isAnonymous) return;              // l'Apps Script exige un chauffeur connecte
   _pfEnCours=true;
   try{
-    var liste=await pfTout();
+    var moi=monAuteur(), liste=await pfTout();
     for(var i=0;i<liste.length;i++){
       var e=liste[i];
-      var urls=await uploadPhotos(e.category,e.docId,e.photos);
-      if(urls&&urls.length){
+      if(e.auteur&&e.auteur!==moi) continue;  // photos d'un autre chauffeur : partiront a sa connexion
+      try{
+        var urls=e.urls;
+        if(!urls||!urls.length){
+          urls=await uploadPhotos(e.category,e.docId,e.photos);
+          if(!(urls&&urls.length)) break;     // toujours pas de reseau : on reessaiera
+          e.urls=urls; await pfAjouter(e);    // au Drive : plus jamais renvoyees
+        }
         await pfEcrire(e.coll,e.docId,e.champ,urls);
         await pfRetirer(e.id);
-      }else break;                          // toujours pas de reseau : on reessaiera
+      }catch(err){ console.warn('file photos '+e.id,err); }   // on passe a la suivante
     }
   }catch(e){ console.warn('vidage file photos',e); }
   finally{ _pfEnCours=false; }
+}
+/* Nombre de photos de CE chauffeur encore en file (prevenir avant deconnexion). */
+async function pfMiennes(){
+  try{ var moi=monAuteur(); return (await pfTout()).filter(function(e){ return !e.auteur||e.auteur===moi; }).length; }
+  catch(e){ return 0; }
 }
 window.addEventListener('online',function(){ setTimeout(pfVider,3000); setTimeout(verifierDateServeur,5000); });
 document.addEventListener('visibilitychange',function(){ if(!document.hidden) pfVider(); });
@@ -5611,9 +5699,12 @@ async function renderAnoHist(){
   }catch(e){console.warn('ano hist',e);box.innerHTML='<div class="msg-empty">Lecture impossible</div>';}
 }
 /* v93 (lot C1) : nombre de rolls abimes, compte dans « Gestion des rolls ». */
-var ANO_ROLL='Roll/chariot abîmé';
+/* v110 (audit) : depuis la v98 la liste propose « Roll abîmé » ; le champ du
+   nombre de rolls ne s'affichait plus (comparaison sur l'ancien libelle). */
+var ANO_ROLL_LIBS=['Roll abîmé','Roll/chariot abîmé'];
+function estAnoRoll(n){ return ANO_ROLL_LIBS.indexOf(n)>=0; }
 function anoNatureChange(){
-  var on=(document.getElementById('anoType').value===ANO_ROLL);
+  var on=estAnoRoll(document.getElementById('anoType').value);
   document.getElementById('anoNbRollsFld').style.display=on?'':'none';
   if(on&&!(parseInt(document.getElementById('anoNbRolls').value,10)>0))document.getElementById('anoNbRolls').value='1';
 }
@@ -5622,7 +5713,7 @@ async function saveAno(){
   if(!nature){uiToast('Choisis la nature','err');return;}
   const desc=(document.getElementById('anoDesc').value||'').trim();
   const photos=PH['ano']||[];
-  const nbRolls=(nature===ANO_ROLL)?Math.max(1,parseInt(document.getElementById('anoNbRolls').value,10)||1):null;
+  const nbRolls=estAnoRoll(nature)?Math.max(1,parseInt(document.getElementById('anoNbRolls').value,10)||1):null;
   const ok=await uiConfirm('Signaler l\'anomalie',nature+(nbRolls?' · '+nbRolls+' roll'+(nbRolls>1?'s':''):'')+(_anoSite?' · '+_anoSite:'')+(photos.length?' · '+photos.length+' photo(s)':'')+' sur '+S.vehicule.id+' ?','Signaler');
   if(!ok)return;
   busy(photos.length?'Envoi de l\'anomalie…':'Envoi de l\'anomalie…');
@@ -5901,7 +5992,9 @@ async function saveNoDamage(){
     const _r=await fbWrite(db.collection('chauffeurs_edl').add({chauffeur:S.chauffeur.id,auteur:monAuteur(),chauffeurNom:chNom(),vehicule:S.vehicule.id,tournee:tourneeJour(),date:TODAY,remarque:'Aucun dommage signalé',aucunDommage:true,photos:[],signature:null,at:Date.now()}));
     markDebutDone();
     uiToast(fbMsg(_r,'Déclaration enregistrée'),'ok');
-    _edlMandatory=false;openCharge(true);
+    // v110 (audit) : depuis le menu, on reste sur l'ecran (avant : chargement impose).
+    if(_edlMandatory){_edlMandatory=false;openCharge(true);}
+    else openEdl();
   }catch(e){uiToast('Échec','err');}
   finally{busyDone();}
 }
