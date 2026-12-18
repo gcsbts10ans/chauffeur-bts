@@ -1198,7 +1198,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v110'+(EN_TEST?'-test':'');
+const APP_VERSION='v111'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -5030,7 +5030,23 @@ function desinfEnregistrer(t1){
 }
 /* --- Chargement J+1 --- */
 function demainIso(){ return isoAdd(TODAY,1); }
-var J1=[];   // [{vehicule, tournee, propres, cabris, existait}]
+/* v111 (18/12/2026, demande de Jhon) : PROCHAIN JOUR DE LIVRAISON.
+   Le chargement etait toujours date du lendemain : charge le vendredi soir,
+   celui de la T81 (dimanche a vendredi) etait date du samedi et introuvable le
+   dimanche matin ; idem pour une tournee du lundi chargee le vendredi.
+   Desormais : premier jour apres aujourd'hui ou la tournee a des clients
+   (arrets_par_jour diffuse). Tournee sans jours connus : lendemain. */
+function prochaineLivraison(tid){
+  var t=TOURNEES_REF[String(tid)]||{}, apj=(t.publie&&t.publie.arrets_par_jour)||t.arrets_par_jour;
+  if(!tid||!apj) return demainIso();
+  for(var k=1;k<=7;k++){
+    var d=isoAdd(TODAY,k), j=JOURS_FR[new Date(d+'T12:00:00Z').getUTCDay()];
+    if(Array.isArray(apj[j])&&apj[j].length) return d;
+  }
+  return demainIso();
+}
+function j1Jour(iso){ return new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'}); }
+var J1=[];   // [{vehicule, tournee, propres, cabris, existait, docDate}]
 async function openJ1(){
   var ov=document.getElementById('j1Ov');
   if(!ov){
@@ -5042,14 +5058,14 @@ async function openJ1(){
       +'<div onclick="closeJ1()" style="text-align:center;margin-top:12px;color:#6b7280;cursor:pointer;font-size:14px">Fermer</div></div>';
     document.body.appendChild(ov);
   }
-  var dm=demainIso();
-  document.getElementById('j1Date').textContent='Pour le '+new Date(dm+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+  document.getElementById('j1Date').textContent='Pour le prochain jour de livraison de chaque tournée';
   document.getElementById('j1Body').innerHTML='<div class="msg-empty">Chargement…</div>';
   ov.classList.add('on');
+  // v111 : chargements deja prepares sur les 7 prochains jours (le plus proche par camion).
   var deja={};
   try{
-    var q=await avecDelai(db.collection('chauffeurs_chargement_prevu').where('date','==',dm).limit(60).get(),10000);
-    q.docs.forEach(function(d){ var x=d.data()||{}; if(x.vehicule)deja[x.vehicule]=x; });
+    var q=await avecDelai(db.collection('chauffeurs_chargement_prevu').where('date','>',TODAY).where('date','<=',isoAdd(TODAY,7)).limit(120).get(),10000);
+    q.docs.forEach(function(d){ var x=d.data()||{}; if(x.vehicule&&(!deja[x.vehicule]||x.date<deja[x.vehicule].date))deja[x.vehicule]=x; });
   }catch(e){ console.warn('j1',e); }
   // v104 : tournee de l'apres-midi = tous les camions sauf ceux des tournees qui
   // chargent elles-memes ; tournee qui charge elle-meme = ses camions seulement.
@@ -5060,7 +5076,7 @@ async function openJ1(){
   J1=_liste.map(function(v){
     var x=deja[v.id];
     var _def=(v.tournees||[]).map(String).filter(function(t){return _mes.indexOf(t)>=0;})[0]||(v.tournees||[])[0]||'';
-    return {vehicule:v.id, tournee:String(x?x.tournee:_def), propres:x?(x.propres||0):0, cabris:x?(x.cabris||0):0, existait:!!x};
+    return {vehicule:v.id, tournee:String(x?x.tournee:_def), propres:x?(x.propres||0):0, cabris:x?(x.cabris||0):0, existait:!!x, docDate:x?x.date:''};
   });
   renderJ1();
 }
@@ -5070,9 +5086,10 @@ function renderJ1(){
     var opts='<option value="">— tournée —</option>'+ids.map(function(t){return '<option value="'+esc(t)+'"'+(String(t)===r.tournee?' selected':'')+'>'+esc(tLabel(TOURNEES_REF[t]))+'</option>';}).join('');
     var pret=(r.propres||r.cabris)&&r.tournee;
     return '<div style="border:1px solid rgba(30,60,114,.12);border-radius:12px;padding:10px;margin-top:10px">'
-      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1">'+esc(r.vehicule)+'</b>'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1">'+esc(r.vehicule)
+      +'<span style="display:block;font-size:12px;font-weight:600;color:var(--sub)">pour '+esc(j1Jour(prochaineLivraison(r.tournee)))+'</span></b>'
       +'<span style="font-size:11px;font-weight:800;padding:3px 9px;border-radius:20px;'+(pret?'background:#e7f6ec;color:#16a34a':'background:#f1f3f6;color:#6b7280')+'">'+(pret?'Prêt':'Non chargé')+'</span></div>'
-      +'<div class="sel-wrap" style="margin-bottom:8px"><select onchange="J1['+i+'].tournee=this.value">'+opts+'</select></div>'
+      +'<div class="sel-wrap" style="margin-bottom:8px"><select onchange="J1['+i+'].tournee=this.value;renderJ1()">'+opts+'</select></div>'
       +'<div style="display:flex;gap:12px">'
       +'<label style="flex:1;font-size:12px;font-weight:700;color:var(--sub)">Rolls propres<input type="tel" inputmode="numeric" maxlength="3" value="'+(r.propres||'')+'" placeholder="0" oninput="J1['+i+'].propres=lireNombre(this)" style="display:block;width:100%;margin-top:4px;padding:10px;border:1px solid rgba(30,60,114,.2);border-radius:10px;font:inherit;font-size:17px;font-weight:800;text-align:center"></label>'
       +'<label style="flex:1;font-size:12px;font-weight:700;color:var(--sub)">Cabris<input type="tel" inputmode="numeric" maxlength="3" value="'+(r.cabris||'')+'" placeholder="0" oninput="J1['+i+'].cabris=lireNombre(this)" style="display:block;width:100%;margin-top:4px;padding:10px;border:1px solid rgba(30,60,114,.2);border-radius:10px;font:inherit;font-size:17px;font-weight:800;text-align:center"></label>'
@@ -5081,23 +5098,27 @@ function renderJ1(){
 }
 function closeJ1(){ var ov=document.getElementById('j1Ov'); if(ov)ov.classList.remove('on'); }
 async function saveJ1(){
-  var dm=demainIso(), n=0, sansTournee=0;
+  var n=0, sansTournee=0;
   var ops=[];
+  if(J1.some(function(r){return (r.propres||r.cabris)&&!r.tournee;})){ uiToast('Camion(s) sans tournée — choisis la tournée','err'); return; }
   J1.forEach(function(r){
-    var ref=db.collection('chauffeurs_chargement_prevu').doc(dm+'_'+r.vehicule);
+    var dm=prochaineLivraison(r.tournee);   // v111 : jour de livraison de la tournee
+    var col=db.collection('chauffeurs_chargement_prevu'), ref=col.doc(dm+'_'+r.vehicule);
+    // Ancienne fiche a une autre date (tournee changee) : retiree.
+    if(r.existait&&r.docDate&&r.docDate!==dm) ops.push(fbWrite(col.doc(r.docDate+'_'+r.vehicule).delete()));
     if((r.propres||r.cabris)){
       if(!r.tournee){ sansTournee++; return; }
       n++;
       ops.push(fbWrite(ref.set({date:dm,vehicule:r.vehicule,tournee:r.tournee,propres:r.propres||0,cabris:r.cabris||0,
         par:S.chauffeur.id,parNom:chNom(),parTournee:(S.tournees[0]?String(S.tournees[0].tid):''),at:Date.now()})));
-    } else if(r.existait){ ops.push(fbWrite(ref.delete())); }
+    } else if(r.existait&&r.docDate===dm){ ops.push(fbWrite(ref.delete())); }
   });
   if(sansTournee){ uiToast(sansTournee+' camion(s) sans tournée — choisis la tournée','err'); return; }
   busy('Enregistrement…');
   try{ await Promise.all(ops); } catch(e){ console.warn('j1 save',e); }
   finally{ busyDone(); }
   closeJ1();
-  uiToast(n+' camion'+(n>1?'s':'')+' préparé'+(n>1?'s':'')+' pour demain','ok');
+  uiToast(n+' camion'+(n>1?'s':'')+' préparé'+(n>1?'s':''),'ok');
   renderHub();
 }
 /* Chauffeur du matin : chargement du 1er tour prepare la veille. Par camion
