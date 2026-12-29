@@ -927,10 +927,10 @@ body{background:var(--bg);color:var(--ink);min-height:100vh;display:flex;justify
     <div class="sec-title">Carburant / AdBlue — <span id="carbVeh"></span></div>
     <div class="glass form-card">
       <div class="fld"><label>Type de plein</label><div class="sel-wrap"><select id="carbType" onchange="carbTypeChange()"><option value="Gasoil">Gasoil</option><option value="AdBlue">AdBlue (pompe)</option><option value="AdBlue GCS">AdBlue GCS (cuve du dépôt)</option></select></div></div>
-      <div id="carbGcsInfo" style="display:none;font-size:14px;color:#475569;background:#eff6ff;border-radius:10px;padding:10px 12px;margin:0 0 12px">Plein fait à la cuve du dépôt : pas de litres ni de prix à saisir.</div>
-      <div class="fld" id="carbLFld"><label id="carbLLab">Litres</label><input id="carbL" type="number" inputmode="decimal" placeholder="0" oninput="carbCout()"></div>
-      <div class="fld"><label>Km au compteur</label><input id="carbKm" type="number" inputmode="numeric" placeholder="0"></div>
-      <div class="fld" id="carbPrixFld"><label id="carbPrixLab">Prix au litre (€) — obligatoire, lu sur la pompe</label><input id="carbPrix" type="number" inputmode="decimal" step="0.001" placeholder="ex : 1,85" oninput="carbCout()"></div>
+      <div id="carbGcsInfo" style="display:none;font-size:14px;color:#475569;background:#eff6ff;border-radius:10px;padding:10px 12px;margin:0 0 12px">Plein fait à la cuve du dépôt : indique les litres affichés sur le pistolet, pas de prix.</div>
+      <div class="fld" id="carbLFld"><label id="carbLLab">Litres</label><input id="carbL" type="number" inputmode="decimal" step="0.01" placeholder="ex : 82,72"></div>
+      <div class="fld"><label>Km au compteur — obligatoire</label><input id="carbKm" type="number" inputmode="numeric" placeholder="0"></div>
+      <div class="fld" id="carbPrixFld"><label id="carbPrixLab">Prix au litre (€) — obligatoire, lu sur la pompe</label><input id="carbPrix" type="number" inputmode="decimal" step="0.001" placeholder="ex : 1,987"></div>
       <div id="carbCoutVal" style="display:none;margin:-4px 2px 12px;font-size:15px;font-weight:800;color:#1E5FAD"></div>
       <button class="save-btn" id="carbBtn" onclick="saveCarburant()">Enregistrer le plein</button>
     </div>
@@ -1198,7 +1198,7 @@ try{ db.settings({ experimentalAutoDetectLongPolling:true, merge:true }); }catch
    Retrait d'une constante Apps Script vide et inutilisée.
    ────────────────────────────────────────────────────────────────────────── */
 const EN_TEST=/-test\.html$/i.test(location.pathname);   // fichier *-test.html = version de test (bandeau, service worker a part)
-const APP_VERSION='v111'+(EN_TEST?'-test':'');
+const APP_VERSION='v112'+(EN_TEST?'-test':'');
 // Version de test = fichier nomme *-test.html (decision Eric 24/11) : bandeau rouge.
 // Renomme sans -test, le meme fichier devient la production, sans autre modification.
 try{ if(EN_TEST){ var _bt=document.getElementById('bandeauTest'); if(_bt)_bt.style.display=''; } }catch(e){}
@@ -4597,11 +4597,12 @@ function remplirMoisCarb(){
   sel.innerHTML='<option value="">Tous les mois</option>'+mois.map(function(k){return '<option value="'+k+'">'+moisLabelCarb(k)+'</option>';}).join('');
   if(cur&&vus[cur])sel.value=cur;
 }
+/* v112 (29/12/2026, Jhon) : plus aucun prix affiche sur le telephone (suivi par le responsable). */
 function renderCarbHist(){
   var el=document.getElementById('carbHist');if(!el)return;
   var ft=document.getElementById('carbFType').value,fm=document.getElementById('carbFMois').value;
   var rows=_pleins.filter(function(r){return (!ft||(r.type||'Gasoil')===ft)&&(!fm||moisKeyCarb(r)===fm);});
-  el.innerHTML=rows.length?rows.map(function(r){return '<div class="glass hist-row"><div class="h1"><b>'+(r.conditionnement==='gcs'?'Plein effectu\u00e9':r.litres+' L')+'</b><span class="dt">'+frDate(r)+'</span></div><div class="meta"><span class="carb-tag '+(r.type==='AdBlue'?'ad':'')+'">'+(r.conditionnement==='bidon'?'AdBlue bidon':(r.conditionnement==='gcs'?'AdBlue GCS':(r.type||'Gasoil')))+'</span>'+(r.km?' · '+r.km+' km':'')+(r.prixLitre?' · '+String(r.prixLitre).replace('.',',')+' €/L':'')+(carbCoutLigne(r)?' · <b>'+carbCoutLigne(r)+'</b>':'')+'</div></div>';}).join(''):'<div class="msg-empty">Aucun plein</div>';
+  el.innerHTML=rows.length?rows.map(function(r){return '<div class="glass hist-row"><div class="h1"><b>'+(r.litres>0?String(r.litres).replace('.',',')+' L':'Plein effectu\u00e9')+'</b><span class="dt">'+frDate(r)+'</span></div><div class="meta"><span class="carb-tag '+(r.type==='AdBlue'?'ad':'')+'">'+(r.conditionnement==='bidon'?'AdBlue bidon':(r.conditionnement==='gcs'?'AdBlue GCS':(r.type||'Gasoil')))+'</span>'+(r.km?' · '+r.km+' km':'')+'</div></div>';}).join(''):'<div class="msg-empty">Aucun plein</div>';
 }
 async function openCarburant(){
   document.getElementById('carbVeh').textContent=S.vehicule.id;
@@ -4623,7 +4624,9 @@ async function saveCarburant(){
   const TYPE=BIDON?'AdBlue':(document.getElementById('carbType').value||'Gasoil');
   const L=parseFloat(document.getElementById('carbL').value);
   if(!L||L<=0){uiToast('Indique les litres','err');return;}
+  // v112 (29/12/2026, Jhon) : toutes les donnees sont obligatoires (km compris).
   const KM=parseInt(document.getElementById('carbKm').value,10)||null;
+  if(!KM){uiToast('Indique le km au compteur','err');return;}
   // v102 (03/12/2026, demande de Jhon) : prix au litre OBLIGATOIRE, lu sur la
   // pompe (pas de ticket). Le responsable peut le corriger (correction tracee).
   const _px=parseFloat(String(document.getElementById('carbPrix').value||'').replace(',','.'));
@@ -4634,7 +4637,10 @@ async function saveCarburant(){
     if(_px>500){uiToast('Prix payé incorrect','err');return;}
     TOTAL=Math.round(_px*100)/100; PRIX=Math.round(TOTAL/L*1000)/1000;
   } else {
-    if(!String(document.getElementById('carbPrix').value||'').trim()){uiToast('Indique le prix au litre (lu sur la pompe)','err');return;}
+    var _pxTxt=String(document.getElementById('carbPrix').value||'').trim().replace(',','.');
+    if(!_pxTxt){uiToast('Indique le prix au litre (lu sur la pompe)','err');return;}
+    // v112 (Jhon) : prix recopie comme sur la pompe, avec 3 chiffres apres la virgule (1,987).
+    if(!/^\d\.\d{3}$/.test(_pxTxt)){uiToast('Prix au litre : 3 chiffres après la virgule, comme sur la pompe (ex : 1,987)','err');return;}
     PRIX=(_px>0&&_px<10)?Math.round(_px*1000)/1000:null;
     if(PRIX===null){uiToast('Prix au litre incorrect','err');return;}
   }
@@ -4643,7 +4649,7 @@ async function saveCarburant(){
   const _al=alertesPlein(TYPE,L,KM);
   const ok=_al.length
     ? await uiConfirm('V\u00e9rifie ta saisie',_al.join(' ')+' Corrige si c\u2019est une erreur de frappe.','Enregistrer quand m\u00eame')
-    : await uiConfirm(BIDON?'Enregistrer l\u2019achat':'Enregistrer le plein',LIB+' · '+L+' L'+(BIDON?' · '+TOTAL.toFixed(2).replace('.',',')+' \u20ac':' · '+String(PRIX).replace('.',',')+' \u20ac/L')+' sur '+S.vehicule.id+' ?','Enregistrer');
+    : await uiConfirm(BIDON?'Enregistrer l\u2019achat':'Enregistrer le plein',LIB+' · '+L+' L'+(BIDON?' · '+TOTAL.toFixed(2).replace('.',',')+' \u20ac':' · '+PRIX.toFixed(3).replace('.',',')+' \u20ac/L')+' sur '+S.vehicule.id+' ?','Enregistrer');
   if(!ok)return;
   _carbEnCours=true;
   try{
@@ -4654,7 +4660,7 @@ async function saveCarburant(){
     // Insertion locale : relire les 200 derniers pleins apres chaque saisie
     // coutait 200 lectures pour une ligne qu'on connait deja.
     _pleins.unshift(Object.assign({},_doc));
-    document.getElementById('carbL').value='';document.getElementById('carbPrix').value='';carbCout();
+    document.getElementById('carbL').value='';document.getElementById('carbPrix').value='';
     document.getElementById('carbKm').value=curKm();
     remplirMoisCarb();renderCarbHist();
     uiToast(fbMsg(_r,LIB+' enregistré'),'ok');
@@ -4663,24 +4669,27 @@ async function saveCarburant(){
 }
 
 /* v108 (14/12/2026, demande de Jhon) : AdBlue GCS = plein fait a la cuve du
-   depot. Pas de litres ni de prix : un seul bouton « Plein effectue ».
-   Ecrit : type 'AdBlue', conditionnement 'gcs', litres null, prixLitre null.
-   Le responsable estime la cuve avec un nombre de litres moyen par plein. */
+   depot, sans prix. Ecrit : type 'AdBlue', conditionnement 'gcs', prixLitre null.
+   v112 (29/12/2026, Jhon) : litres OBLIGATOIRES (lus sur le pistolet de la
+   cuve) et km obligatoire. La cuve est decomptee des vrais litres. */
 async function saveAdblueGcs(){
   if(_carbEnCours)return;
+  const L=parseFloat(document.getElementById('carbL').value);
+  if(!L||L<=0){uiToast('Indique les litres (affich\u00e9s sur le pistolet)','err');return;}
   const KM=parseInt(document.getElementById('carbKm').value,10)||null;
-  const _al=KM?alertesPlein('AdBlue',0,KM):[];
+  if(!KM){uiToast('Indique le km au compteur','err');return;}
+  const _al=alertesPlein('AdBlue',L,KM);
   const ok=_al.length
     ? await uiConfirm('V\u00e9rifie ta saisie',_al.join(' ')+' Corrige si c\u2019est une erreur de frappe.','Enregistrer quand m\u00eame')
-    : await uiConfirm('Plein effectu\u00e9','AdBlue GCS (cuve du d\u00e9p\u00f4t) sur '+S.vehicule.id+' ?','Enregistrer');
+    : await uiConfirm('Plein effectu\u00e9','AdBlue GCS (cuve du d\u00e9p\u00f4t) \u00b7 '+String(L).replace('.',',')+' L sur '+S.vehicule.id+' ?','Enregistrer');
   if(!ok)return;
   _carbEnCours=true;
   try{
-    const _doc={chauffeur:S.chauffeur.id,chauffeurNom:chNom(),vehicule:S.vehicule.id,tournee:tourneeJour(),date:TODAY,type:'AdBlue',conditionnement:'gcs',litres:null,km:KM,prixLitre:null,at:Date.now()};
+    const _doc={chauffeur:S.chauffeur.id,chauffeurNom:chNom(),vehicule:S.vehicule.id,tournee:tourneeJour(),date:TODAY,type:'AdBlue',conditionnement:'gcs',litres:L,km:KM,prixLitre:null,at:Date.now()};
     const _r=await fbWrite(db.collection('chauffeurs_carburant').add(_doc));
     setCurKm(KM);
     _pleins.unshift(Object.assign({},_doc));
-    document.getElementById('carbKm').value=curKm();
+    document.getElementById('carbL').value='';document.getElementById('carbKm').value=curKm();
     remplirMoisCarb();renderCarbHist();
     uiToast(fbMsg(_r,'Plein AdBlue GCS enregistr\u00e9'),'ok');
   }catch(e){uiToast('\u00c9chec enregistrement','err');}
@@ -5685,7 +5694,7 @@ function carbEstBidon(){ var t=document.getElementById('carbType'); return !!t &
 function carbEstGcs(){ var t=document.getElementById('carbType'); return !!t && t.value==='AdBlue GCS'; }   // v108
 function carbTypeChange(){
   var g=carbEstGcs(), btn=document.getElementById('carbBtn');
-  document.getElementById('carbLFld').style.display=g?'none':'';
+  document.getElementById('carbLFld').style.display='';   // v112 : litres aussi pour AdBlue GCS
   document.getElementById('carbPrixFld').style.display=g?'none':'';
   document.getElementById('carbGcsInfo').style.display=g?'':'none';
   btn.style.background=g?'#16a34a':'';
@@ -5694,8 +5703,7 @@ function carbTypeChange(){
   document.getElementById('carbPrixLab').textContent=b?'Prix payé (€) — obligatoire':'Prix au litre (€) — obligatoire, lu sur la pompe';
   document.getElementById('carbPrix').placeholder=b?'ex : 25,90':'ex : 1,85';
   btn.textContent=g?'Plein effectu\u00e9':(b?'Enregistrer l\u2019achat':'Enregistrer le plein');
-  if(g){ var el=document.getElementById('carbCoutVal'); if(el)el.style.display='none'; return; }
-  carbCout();
+  var el=document.getElementById('carbCoutVal'); if(el)el.style.display='none';   // v112 : plus de prix affiche
 }
 function carbCout(){ var el=document.getElementById('carbCoutVal'); if(!el)return;
   var c;
